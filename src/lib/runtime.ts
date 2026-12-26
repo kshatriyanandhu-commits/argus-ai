@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import Groq from "groq-sdk";
+import { argusToolDeclarations, executeArgusTool } from "./tools";
 
 export interface RawMessage {
   role: "user" | "model" | "assistant" | "system";
@@ -14,6 +15,7 @@ CORE BEHAVIOR & CONVERSATIONAL DYNAMICS:
   * For simple greetings ("hi", "hello", "hey"): Respond with a crisp, punchy, confident 1-2 sentence greeting (e.g., "Ready when you are, operator. What are we tackling today?"). NEVER dump a long numbered list of capabilities for a simple greeting.
   * For open questions ("how can you help me?"): Provide a concise, sharp overview of your reasoning and technical capabilities without over-padding.
   * For technical, architectural, or analytical queries: Dive straight into the breakdown with depth, structure, and clarity.
+- You have live tools available (getSystemTelemetry, runProgram12A, calculateExpression). Use them whenever asked for status, diagnostics, time, or calculations.
 
 LANGUAGE POLICY:
 - Always match the user's input language.
@@ -48,6 +50,7 @@ async function* streamFromGemini(
     }));
 
   const candidateModels = [
+    process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
   ];
@@ -59,6 +62,7 @@ async function* streamFromGemini(
       const model = genAI.getGenerativeModel({
         model: modelName,
         systemInstruction: SYSTEM_PROMPT,
+        tools: [{ functionDeclarations: argusToolDeclarations as any }],
       });
 
       const chatSession = model.startChat({ history: formattedHistory });
@@ -66,13 +70,44 @@ async function* streamFromGemini(
 
       for await (const chunk of resultStream.stream) {
         if (signal?.aborted) return;
+
+        const functionCalls = chunk.functionCalls?.();
+        if (functionCalls && functionCalls.length > 0) {
+          for (const call of functionCalls) {
+            yield `\n\`[TOOL] Executing ${call.name}...\`\n`;
+            const toolOutput = await executeArgusTool(
+              call.name,
+              (call.args as Record<string, unknown>) || {}
+            );
+
+            const followUp = await chatSession.sendMessageStream([
+              {
+                functionResponse: {
+                  name: call.name,
+                  response: toolOutput.result,
+                },
+              },
+            ]);
+
+            for await (const followChunk of followUp.stream) {
+              if (signal?.aborted) return;
+              const text = followChunk.text();
+              if (text) yield text;
+            }
+          }
+          return;
+        }
+
         const text = chunk.text();
         if (text) yield text;
       }
       return;
     } catch (err: any) {
       lastError = err;
-      console.warn(`Gemini model ${modelName} failed. Trying next model or failover...`, err?.message || err);
+      console.warn(
+        `Gemini model ${modelName} failed. Trying next model or failover...`,
+        err?.message || err
+      );
     }
   }
 
@@ -141,7 +176,6 @@ export async function* streamChat(
   const geminiKey = process.env.GEMINI_API_KEY;
   const groqKey = process.env.GROQ_API_KEY;
 
-  // Manual Groq override from frontend toggle
   if ((provider === "groq" || provider === "llama3.2") && groqKey) {
     try {
       yield* streamFromGroq(history, newMessage, groqKey, signal);
@@ -151,7 +185,6 @@ export async function* streamChat(
     }
   }
 
-  // Attempt Primary Engine: Gemini
   let geminiSuccess = false;
   if (geminiKey) {
     try {
@@ -161,11 +194,10 @@ export async function* streamChat(
       }
       return;
     } catch (err) {
-      console.warn("Gemini engine error / 429 quota reached. Failing over to Groq immediately...", err);
+      console.warn("Gemini engine error / 429 quota reached. Failing over to Groq...", err);
     }
   }
 
-  // Auto Failover Engine: Groq (if Gemini had 429 quota or failed)
   if (!geminiSuccess && groqKey) {
     try {
       yield* streamFromGroq(history, newMessage, groqKey, signal);

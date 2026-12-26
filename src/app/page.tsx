@@ -1,5 +1,6 @@
 "use client";
 
+import ArgusAvatar, { type ArgusState } from "@/components/ArgusAvatar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
@@ -260,11 +261,20 @@ export default function HomePage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const [speechLang, setSpeechLang] = useState<"en-IN" | "te-IN">("en-IN");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [toast, setToast] = useState("");
   const [showScroll, setShowScroll] = useState(false);
   const [elapsed, setElapsed] = useState<number | null>(null);
+
+  const argusState: ArgusState = listening
+    ? "LISTENING"
+    : speaking
+    ? "SPEAKING"
+    : loading
+    ? "THINKING"
+    : "IDLE";
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -375,6 +385,9 @@ export default function HomePage() {
     const utterance = new SpeechSynthesisUtterance(text.replace(/\b(FOR|AGAINST|VERDICT):/g, "$1."));
     utterance.rate = 1.02;
     utterance.lang = /[\u0C00-\u0C7F]/.test(text) ? "te-IN" : "en-IN";
+    utterance.onstart = () => setSpeaking(true);
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
     window.speechSynthesis.speak(utterance);
   };
 
@@ -438,12 +451,11 @@ export default function HomePage() {
 
       botMsgId = crypto.randomUUID();
 
-setMessages((prev) => [
-  ...prev,
-  { id: crypto.randomUUID(), role: "user", content: text, createdAt: new Date().toISOString() },
-  { id: botMsgId, role: "model", content: "", createdAt: new Date().toISOString() }
-]);
-
+      setMessages((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), role: "user", content: text, createdAt: new Date().toISOString() },
+        { id: botMsgId, role: "model", content: "", createdAt: new Date().toISOString() },
+      ]);
 
       const started = performance.now();
       const controller = new AbortController();
@@ -474,14 +486,14 @@ setMessages((prev) => [
           const payload = JSON.parse(line.slice(5).trim());
           if (payload.error) throw new Error(payload.error);
           if (payload.token) {
-  setMessages((prev) =>
-    prev.map((msg) =>
-      msg.id === botMsgId
-        ? { ...msg, content: msg.content + payload.token }
-        : msg
-    )
-  );
-}
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === botMsgId
+                  ? { ...msg, content: msg.content + payload.token }
+                  : msg
+              )
+            );
+          }
           if (payload.done) {
             complete = payload.fullText || complete;
             setMessages((prev) =>
@@ -694,7 +706,7 @@ setMessages((prev) => [
             <div className="welcome-scroll">
               <div className="welcome-content">
                 <div className="welcome-orb">
-                  <NeuralOrb />
+                  <ArgusAvatar state={argusState} imageUrl="/argus.png" />
                 </div>
                 <div className="eyebrow">
                   <span className="eyebrow-line" /> INTELLIGENCE, AMPLIFIED <span className="eyebrow-line" />
@@ -740,7 +752,7 @@ setMessages((prev) => [
             >
               <div className="conversation-inner">
                 <div className="conversation-start">
-                  <NeuralOrb compact />
+                  <NeuralOrb compact active={loading || listening || speaking} />
                   <div className="conversation-kicker">ARGUS / CONVERSATION</div>
                   <h2>{activeConversation?.title || "New conversation"}</h2>
                   <p>Ask anything. Think better, together.</p>
@@ -872,6 +884,7 @@ setMessages((prev) => [
                       onClick={() => {
                         setVoiceEnabled(!voiceEnabled);
                         window.speechSynthesis?.cancel();
+                        setSpeaking(false);
                       }}
                       title="Toggle automatic voice replies"
                     >
