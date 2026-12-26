@@ -582,14 +582,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   text-align: center;
 }
 
-/* --- 3D Neural Orb --- */
+/* --- 3D Neural Orb / Holographic Avatar Container --- */
 .welcome-orb {
-  height: 250px;
+  min-height: 290px;
   display: flex;
   justify-content: center;
   align-items: center;
   margin-top: -5px;
-  margin-bottom: -3px;
+  margin-bottom: 12px;
 }
 
 .neural-orb {
@@ -1560,6 +1560,48 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   transition: all 0.2s ease;
 }
 
+/* --- Moving Holographic Avatar Animations --- */
+@keyframes argusFloat {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-10px) scale(1.015);
+  }
+}
+
+@keyframes argusPulseSlow {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes argusScan {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(100%);
+  }
+}
+
+.animate-argus-float {
+  animation: argusFloat 5.5s ease-in-out infinite;
+}
+
+.animate-argus-pulse {
+  animation: argusPulseSlow 3.8s ease-in-out infinite;
+}
+
+.animate-argus-scan {
+  animation: argusScan 4s linear infinite;
+}
+
 @keyframes blink {
   0% {
     opacity: 0.25;
@@ -1624,10 +1666,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     padding-bottom: 18px;
   }
   .welcome-orb {
-    height: 210px;
-  }
-  .welcome-orb .neural-orb {
-    transform: scale(0.8);
+    min-height: 240px;
   }
   .starter-header {
     margin-top: 28px;
@@ -1718,10 +1757,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     padding: 15px 20px 25px;
   }
   .welcome-orb {
-    height: 215px;
-  }
-  .welcome-orb .neural-orb {
-    transform: scale(0.8);
+    min-height: 230px;
   }
   .welcome-content h1 {
     font-size: 33px;
@@ -1755,10 +1791,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     padding: 5px 17px 22px;
   }
   .welcome-orb {
-    height: 185px;
-  }
-  .welcome-orb .neural-orb {
-    transform: scale(0.68);
+    min-height: 210px;
   }
   .eyebrow {
     font-size: 8px;
