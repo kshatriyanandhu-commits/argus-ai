@@ -1,6 +1,7 @@
 "use client";
 
 import ArgusAvatar, { type ArgusState } from "@/components/ArgusAvatar";
+import ArgusHud from "@/components/ArgusHud";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
@@ -399,9 +400,31 @@ export default function HomePage() {
       setToast("Speech playback is not supported in this browser.");
       return;
     }
+
     const utterance = new SpeechSynthesisUtterance(cleaned);
     utterance.rate = 1.02;
+    utterance.pitch = 1.1;
     utterance.lang = isTelugu ? "te-IN" : "en-IN";
+
+    const voices = window.speechSynthesis.getVoices();
+    const preferredNames = isTelugu
+      ? ["Shruti", "Google తెలుగు", "Telugu"]
+      : ["Neerja", "Heera", "Google UK English Female", "Microsoft Zira", "Samantha", "Victoria", "Female"];
+
+    const femaleVoice =
+      voices.find((v) =>
+        preferredNames.some((name) => v.name.toLowerCase().includes(name.toLowerCase()))
+      ) ||
+      voices.find(
+        (v) =>
+          v.lang.startsWith(isTelugu ? "te" : "en") &&
+          /female|woman|girl|zira|neerja|heera|samantha|shruti/i.test(v.name)
+      );
+
+    if (femaleVoice) {
+      utterance.voice = femaleVoice;
+    }
+
     utterance.onstart = () => setSpeaking(true);
     utterance.onend = () => setSpeaking(false);
     utterance.onerror = () => setSpeaking(false);
@@ -742,7 +765,7 @@ export default function HomePage() {
                   Good to see you, <span>operator.</span>
                 </h1>
                 <p className="hero-description">
-                  What's on your mind? Big decisions, bold ideas, or the little things in between — let's figure it out together.
+                  What&apos;s on your mind? Big decisions, bold ideas, or the little things in between — let&apos;s figure it out together.
                 </p>
                 <div className="starter-header">
                   <span>START SOMEWHERE</span>
@@ -848,6 +871,14 @@ export default function HomePage() {
           )}
 
           <div className="composer-zone">
+            <ArgusHud
+              state={argusState}
+              model={model}
+              provider={provider}
+              configured={configured}
+              elapsed={elapsed}
+              voiceEnabled={voiceEnabled}
+            />
             <div className="composer-wrap">
               {configured === false && (
                 <button className="setup-alert" onClick={() => setSettingsOpen(true)}>
@@ -1003,7 +1034,7 @@ export default function HomePage() {
               <div className="settings-section">
                 <h3>Voice Pipeline · Qwen AI + Failover</h3>
                 <p>
-                  Set <code>DASHSCOPE_API_KEY</code> to enable Qwen TTS and Qwen ASR. When unset, ARGUS automatically falls back to Groq Whisper for speech input and your browser&apos;s speech engine for playback.
+                  Set <code>DASHSCOPE_API_KEY</code> to enable Qwen TTS and Qwen ASR. When unset, ARGUS automatically falls back to Groq Whisper for speech input and your browser&apos;s female voice for playback.
                 </p>
               </div>
               <div className="settings-section">
