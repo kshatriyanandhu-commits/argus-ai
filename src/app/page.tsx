@@ -34,17 +34,6 @@ import {
 
 type Conversation = { id: string; title: string; createdAt: string; updatedAt: string };
 type ChatMessage = { id: string; role: string; content: string; createdAt: string; error?: boolean };
-type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
-type Recognition = {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: SpeechResult) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-};
 
 type Starter = { icon: typeof Lightbulb; title: string; description: string; prompt: string; color: string };
 const starters: Starter[] = [
@@ -65,25 +54,6 @@ function ArgusMark({ small = false }: { small?: boolean }) {
     <div className={`argus-mark ${small ? "argus-mark-small" : ""}`}>
       <span className="mark-diamond" />
       <span className="mark-core" />
-    </div>
-  );
-}
-
-function NeuralOrb({ compact = false, active = false }: { compact?: boolean; active?: boolean }) {
-  return (
-    <div className={`neural-orb ${compact ? "orb-compact" : ""} ${active ? "orb-active" : ""}`} aria-hidden="true">
-      <div className="orb-ambient" />
-      <div className="orb-outer-ring" />
-      <div className="orb-orbit orb-orbit-one" />
-      <div className="orb-orbit orb-orbit-two" />
-      <div className="orb-orbit orb-orbit-three" />
-      <div className="orb-globe">
-        <div className="orb-globe-inner" />
-        <div className="orb-shine" />
-        <div className="orb-lines" />
-      </div>
-      <span className="orbit-spark orbit-spark-one" />
-      <span className="orbit-spark orbit-spark-two" />
     </div>
   );
 }
@@ -252,8 +222,8 @@ export default function HomePage() {
   const [input, setInput] = useState("");
   const [search, setSearch] = useState("");
   const [configured, setConfigured] = useState<boolean | null>(null);
-  const [model, setModel] = useState("llama3.2");
-  const [provider, setProvider] = useState<"ollama" | "gemini">("ollama");
+  const [model, setModel] = useState("gemini-3.8-flash");
+  const [provider, setProvider] = useState<"ollama" | "gemini">("gemini");
   const [connectionIssue, setConnectionIssue] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -278,9 +248,11 @@ export default function HomePage() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const recognitionRef = useRef<Recognition | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const activeIdRef = useRef<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
     activeIdRef.current = activeId;
@@ -314,6 +286,10 @@ export default function HomePage() {
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
       if (typeof window !== "undefined") window.speechSynthesis?.cancel();
     };
   }, []);
@@ -376,55 +352,106 @@ export default function HomePage() {
     }
   };
 
-  const speak = (text: string) => {
+  const speak = async (text: string) => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (typeof window !== "undefined") window.speechSynthesis?.cancel();
+
+    const cleaned = text.replace(/\b(FOR|AGAINST|VERDICT):/g, "$1.");
+    const isTelugu = /[\u0C00-\u0C7F]/.test(cleaned);
+
+    try {
+      const res = await fetch("/api/voice/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: cleaned,
+          voice: "Cherry",
+          language_type: isTelugu ? "Auto" : "English",
+        }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const src = data.url
+          ? data.url
+          : data.data
+          ? `data:audio/wav;base64,${data.data}`
+          : null;
+
+        if (src) {
+          const audio = new Audio(src);
+          audioRef.current = audio;
+          audio.onplay = () => setSpeaking(true);
+          audio.onended = () => setSpeaking(false);
+          audio.onerror = () => setSpeaking(false);
+          await audio.play();
+          return;
+        }
+      }
+    } catch {
+      // Fallback to browser speech synthesis below
+    }
+
     if (!("speechSynthesis" in window)) {
       setToast("Speech playback is not supported in this browser.");
       return;
     }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text.replace(/\b(FOR|AGAINST|VERDICT):/g, "$1."));
+    const utterance = new SpeechSynthesisUtterance(cleaned);
     utterance.rate = 1.02;
-    utterance.lang = /[\u0C00-\u0C7F]/.test(text) ? "te-IN" : "en-IN";
+    utterance.lang = isTelugu ? "te-IN" : "en-IN";
     utterance.onstart = () => setSpeaking(true);
     utterance.onend = () => setSpeaking(false);
     utterance.onerror = () => setSpeaking(false);
     window.speechSynthesis.speak(utterance);
   };
 
-  const toggleMic = () => {
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
+  const toggleMic = async () => {
+    if (listening && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
       setListening(false);
       return;
     }
-    const win = window as Window & {
-      SpeechRecognition?: new () => Recognition;
-      webkitSpeechRecognition?: new () => Recognition;
-    };
-    const RecognitionClass = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!RecognitionClass) {
-      setToast("Voice input is not supported here. Try Chrome or Edge.");
-      return;
-    }
+
     try {
-      const recognition = new RecognitionClass();
-      recognition.lang = speechLang;
-      recognition.continuous = false;
-      recognition.interimResults = false;
-      recognition.onresult = (event) => {
-        setInput(event.results[0][0].transcript);
-        textareaRef.current?.focus();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
       };
-      recognition.onerror = () => {
-        setListening(false);
-        setToast("Microphone unavailable. Check your browser permissions.");
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        const formData = new FormData();
+        formData.append("audio", blob, "voice.webm");
+
+        setToast("Transcribing...");
+        try {
+          const res = await fetch("/api/voice/transcribe", {
+            method: "POST",
+            body: formData,
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Transcription failed.");
+          if (data.text) {
+            setInput(data.text);
+            textareaRef.current?.focus();
+          }
+        } catch {
+          setToast("Could not transcribe audio.");
+        }
       };
-      recognition.onend = () => setListening(false);
-      recognitionRef.current = recognition;
-      recognition.start();
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
       setListening(true);
     } catch {
-      setToast("Could not start microphone. Check your browser permissions.");
+      setToast("Microphone unavailable. Check your browser permissions.");
     }
   };
 
@@ -752,7 +779,9 @@ export default function HomePage() {
             >
               <div className="conversation-inner">
                 <div className="conversation-start">
-                  <NeuralOrb compact active={loading || listening || speaking} />
+                  <div style={{ display: "flex", justifyContent: "center", marginBottom: "14px" }}>
+                    <ArgusAvatar state={argusState} imageUrl="/argus.png" compact />
+                  </div>
                   <div className="conversation-kicker">ARGUS / CONVERSATION</div>
                   <h2>{activeConversation?.title || "New conversation"}</h2>
                   <p>Ask anything. Think better, together.</p>
@@ -866,7 +895,7 @@ export default function HomePage() {
                       title="Voice input"
                     >
                       {listening ? <MicOff size={17} /> : <Mic size={17} />}
-                      <span>{listening ? "Listening" : "Voice input"}</span>
+                      <span>{listening ? "Stop & send" : "Voice input"}</span>
                     </button>
                     <button
                       type="button"
@@ -883,6 +912,10 @@ export default function HomePage() {
                       className={`tool-button ${voiceEnabled ? "tool-active" : ""}`}
                       onClick={() => {
                         setVoiceEnabled(!voiceEnabled);
+                        if (audioRef.current) {
+                          audioRef.current.pause();
+                          audioRef.current = null;
+                        }
                         window.speechSynthesis?.cancel();
                         setSpeaking(false);
                       }}
@@ -968,37 +1001,35 @@ export default function HomePage() {
                 </span>
               </div>
               <div className="settings-section">
+                <h3>Voice Pipeline · Qwen AI + Failover</h3>
+                <p>
+                  Set <code>DASHSCOPE_API_KEY</code> to enable Qwen TTS and Qwen ASR. When unset, ARGUS automatically falls back to Groq Whisper for speech input and your browser&apos;s speech engine for playback.
+                </p>
+              </div>
+              <div className="settings-section">
                 <h3>Run without API keys · Ollama</h3>
                 <p>
-                  ARGUS defaults to a local model. No Gemini account, expiring keys, or per-request quota needed.
                   Install{" "}
                   <a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">
                     Ollama <ExternalLink size={12} />
                   </a>{" "}
-                  on the same machine as the app server.
+                  on the same machine as the app server if you want fully local inference.
                 </p>
                 <ol>
                   <li>
                     Download a model: <code>ollama pull llama3.2</code>
                   </li>
                   <li>
-                    Start Ollama (if not already running): <code>ollama serve</code>
+                    Start Ollama: <code>ollama serve</code>
                   </li>
-                  <li>Refresh this page. Set <code>OLLAMA_MODEL</code> if you downloaded another model.</li>
+                  <li>Refresh this page.</li>
                 </ol>
                 <div className="settings-tip">
                   <HelpCircle size={17} />
                   <span>
-                    If ARGUS is hosted remotely, Ollama must be reachable from that server. Set <code>OLLAMA_BASE_URL</code> to a reachable private endpoint. Do not expose Ollama publicly without authentication.
+                    If ARGUS is hosted remotely, keep API keys strictly in Vercel Environment Variables.
                   </span>
                 </div>
-              </div>
-              <div className="settings-section">
-                <h3>Use Gemini</h3>
-                <p>
-                  Set <code>AI_PROVIDER=gemini</code> and a server-side <code>GEMINI_API_KEY</code>. The default model is <code>gemini-2.5-flash</code>.
-                </p>
-                <p>Keep the key on the server, rotate any compromised ones, and verify access in Google AI Studio.</p>
               </div>
             </div>
           </div>
